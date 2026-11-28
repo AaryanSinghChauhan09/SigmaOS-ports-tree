@@ -1,0 +1,335 @@
+//! SigmaOS ports tree metadata.
+//!
+//! BSD-ports-inspired tree index per FUTURE_LINUX_BSD_PLAN: every
+//! ported package has a directory keyed by category with metadata
+//! equivalent to FreeBSD's `pkg-descr` (description/comments) and
+//! `MOVES` (relocation history). This crate is the metadata layer
+//! `sigmaos-ports` queries; actual build recipes live in the ports
+//! tree itself.
+//!
+//! Layout model:
+//!
+//! ```text
+//! <category>/<port-name>/
+//!   port.toml       — Port record (name, version, deps, license)
+//!   pkg-descr       — DESCRIPTION + COMMENT lines
+//!   MOVES           — relocation log (old-path -> new-path entries)
+//! ```
+//!
+//! The `PortsTree` index maps `(category, name)` -> `Port` plus the
+//! derived helpers BSD tooling relies on: category listing,
+//! name search, duplicate-name detection, and move history.
+
+#![forbid(unsafe_code)]
+
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+
+/// Errors from ports-tree operations.
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum PortsError {
+    #[error("io error: {0}")]
+    Io(String),
+    #[error("json error: {0}")]
+    Json(String),
+    #[error("port {0} not found in category {1}")]
+    NotFound(String, String),
+    #[error("duplicate port name {0} in categories {1} and {2}")]
+    Duplicate(String, String, String),
+}
+
+/// One port's metadata (the `port.toml` record).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Port {
+    /// Port name (directory name).
+    pub name: String,
+    /// Category directory (e.g. "devel", "www").
+    pub category: String,
+    /// Upstream version.
+    pub version: String,
+    /// Short description (pkg-descr DESCRIPTION).
+    #[serde(default)]
+    pub description: String,
+    /// Long comment (pkg-descr COMMENT).
+    #[serde(default)]
+    pub comment: String,
+    /// Runtime dependency port names.
+    #[serde(default)]
+    pub depends: Vec<String>,
+    /// License identifier (e.g. "GPL-3.0", "BSD-2-Clause").
+    #[serde(default)]
+    pub license: String,
+    /// Homepage URL.
+    #[serde(default)]
+    pub homepage: String,
+    /// Maintainer identifier.
+    #[serde(default)]
+    pub maintainer: String,
+}
+
+/// A MOVES entry: the port lived at `from` before moving to `to`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct Move {
+    pub from: String,
+    pub to: String,
+    /// Unix timestamp of the move.
+    pub unix: u64,
+    /// Reason/note.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// The whole-tree index: `(category, name)` -> port, plus per-port
+/// move history.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PortsTree {
+    /// All ports keyed by "category/name".
+    #[serde(default)]
+    pub ports: BTreeMap<String, Port>,
+    /// Move history keyed by "category/name".
+    #[serde(default)]
+    pub moves: BTreeMap<String, Vec<Move>>,
+}
+
+impl PortsTree {
+    /// Add a port; errors on duplicate (category, name).
+    pub fn add(&mut self, port: Port) -> Result<(), PortsError> {
+        let key = format!("{}/{}", port.category, port.name);
+        if self.ports.contains_key(&key) {
+            return Err(PortsError::Duplicate(
+                port.name.clone(),
+                port.category.clone(),
+                port.category.clone(),
+            ));
+        }
+        self.ports.insert(key, port);
+        Ok(())
+    }
+
+    /// Record a relocation for a port.
+    pub fn record_move(&mut self, category: &str, name: &str, m: Move) -> Result<(), PortsError> {
+        let key = format!("{}/{}", category, name);
+        if !self.ports.contains_key(&key) {
+            return Err(PortsError::NotFound(name.into(), category.into()));
+        }
+        self.moves.entry(key).or_default().push(m);
+        Ok(())
+    }
+
+    /// Look up a port.
+    pub fn get(&self, category: &str, name: &str) -> Option<&Port> {
+        self.ports.get(&format!("{}/{}", category, name))
+    }
+
+    /// All ports in a category, sorted by name.
+    pub fn category(&self, category: &str) -> Vec<&Port> {
+        let prefix = format!("{}/", category);
+        self.ports
+            .iter()
+            .filter(|(k, _)| k.starts_with(&prefix))
+            .map(|(_, p)| p)
+            .collect()
+    }
+
+    /// All category names present in the tree.
+    pub fn categories(&self) -> Vec<String> {
+        let mut cats: Vec<String> = self
+            .ports
+            .keys()
+            .filter_map(|k| k.split('/').next().map(str::to_string))
+            .collect();
+        cats.sort();
+        cats.dedup();
+        cats
+    }
+
+    /// Case-insensitive search over name + description + comment.
+    pub fn search(&self, query: &str) -> Vec<&Port> {
+        let q = query.to_lowercase();
+        self.ports
+            .values()
+            .filter(|p| {
+                p.name.to_lowercase().contains(&q)
+                    || p.description.to_lowercase().contains(&q)
+                    || p.comment.to_lowercase().contains(&q)
+            })
+            .collect()
+    }
+
+    /// Port names that exist in more than one category — BSD's
+    /// `ports-moved`/duplicate check analogue.
+    pub fn duplicates(&self) -> BTreeMap<String, Vec<String>> {
+        let mut by_name: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for p in self.ports.values() {
+            by_name
+                .entry(p.name.clone())
+                .or_default()
+                .push(p.category.clone());
+        }
+        by_name
+            .into_iter()
+            .filter(|(_, cats)| {
+                let mut u = cats.clone();
+                u.sort();
+                u.dedup();
+                u.len() > 1
+            })
+            .collect()
+    }
+
+    /// Move history for a port (oldest first).
+    pub fn history(&self, category: &str, name: &str) -> Vec<&Move> {
+        self.moves
+            .get(&format!("{}/{}", category, name))
+            .map(|v| v.iter().collect())
+            .unwrap_or_default()
+    }
+
+    /// Save index JSON atomically.
+    pub fn save(&self, path: &Path) -> Result<(), PortsError> {
+        let tmp = path.with_extension("tmp");
+        let text =
+            serde_json::to_string_pretty(self).map_err(|e| PortsError::Json(e.to_string()))?;
+        std::fs::write(&tmp, text).map_err(|e| PortsError::Io(e.to_string()))?;
+        std::fs::rename(&tmp, path).map_err(|e| PortsError::Io(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Load index; missing file yields empty tree.
+    pub fn load(path: &Path) -> Result<Self, PortsError> {
+        match std::fs::read_to_string(path) {
+            Ok(t) => serde_json::from_str(&t).map_err(|e| PortsError::Json(e.to_string())),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
+            Err(e) => Err(PortsError::Io(e.to_string())),
+        }
+    }
+
+    /// Default index path.
+    pub fn default_path() -> Option<PathBuf> {
+        std::env::var("SIGMAOS_PORTS_TREE")
+            .ok()
+            .map(PathBuf::from)
+            .or_else(|| {
+                std::env::var("HOME")
+                    .ok()
+                    .map(|h| PathBuf::from(h).join(".local/share/sigmaos/ports-tree.json"))
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn port(cat: &str, name: &str) -> Port {
+        Port {
+            name: name.into(),
+            category: cat.into(),
+            version: "1.0".into(),
+            description: format!("{} tool", name),
+            comment: String::new(),
+            depends: vec![],
+            license: "BSD-2-Clause".into(),
+            homepage: String::new(),
+            maintainer: String::new(),
+        }
+    }
+
+    #[test]
+    fn add_and_get() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "gcc")).unwrap();
+        assert!(t.get("devel", "gcc").is_some());
+        assert!(t.get("www", "gcc").is_none());
+    }
+
+    #[test]
+    fn duplicate_rejected() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "foo")).unwrap();
+        assert!(matches!(
+            t.add(port("devel", "foo")),
+            Err(PortsError::Duplicate(..))
+        ));
+        // same name different category is allowed (tracked separately)
+        t.add(port("net", "foo")).unwrap();
+    }
+
+    #[test]
+    fn categories_and_category_list() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "a")).unwrap();
+        t.add(port("devel", "b")).unwrap();
+        t.add(port("www", "c")).unwrap();
+        assert_eq!(t.categories(), vec!["devel", "www"]);
+        assert_eq!(t.category("devel").len(), 2);
+    }
+
+    #[test]
+    fn search_matches_description() {
+        let mut t = PortsTree::default();
+        let mut p = port("net", "curl");
+        p.description = "transfer URLs".into();
+        t.add(p).unwrap();
+        t.add(port("devel", "gcc")).unwrap();
+        let r = t.search("transfer");
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].name, "curl");
+    }
+
+    #[test]
+    fn duplicates_detected_across_categories() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "foo")).unwrap();
+        t.add(port("net", "foo")).unwrap();
+        let d = t.duplicates();
+        assert!(d.contains_key("foo"));
+        assert_eq!(d["foo"].len(), 2);
+    }
+
+    #[test]
+    fn moves_recorded() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "foo")).unwrap();
+        t.record_move(
+            "devel",
+            "foo",
+            Move {
+                from: "old/foo".into(),
+                to: "devel/foo".into(),
+                unix: 42,
+                note: "category reorg".into(),
+            },
+        )
+        .unwrap();
+        let h = t.history("devel", "foo");
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].from, "old/foo");
+        // move for unknown port errors
+        assert!(t
+            .record_move(
+                "devel",
+                "bar",
+                Move {
+                    from: "x".into(),
+                    to: "y".into(),
+                    unix: 0,
+                    note: String::new(),
+                }
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn save_load_roundtrip() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tree.json");
+        let mut t = PortsTree::default();
+        t.add(port("devel", "gcc")).unwrap();
+        t.save(&path).unwrap();
+        let loaded = PortsTree::load(&path).unwrap();
+        assert_eq!(loaded.ports.len(), 1);
+        assert!(!path.with_extension("tmp").exists());
+    }
+}
