@@ -340,4 +340,143 @@ mod tests {
         let p = path.unwrap();
         assert!(p.to_string_lossy().contains("ports"));
     }
+
+    #[test]
+    fn add_duplicate_port_fails() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "gcc")).unwrap();
+        assert!(matches!(
+            t.add(port("devel", "gcc")),
+            Err(PortsError::Duplicate(_, _, _))
+        ));
+        // Same name in different category is OK
+        assert!(t.add(port("net", "gcc")).is_ok());
+    }
+
+    #[test]
+    fn get_nonexistent_port_returns_none() {
+        let t = PortsTree::default();
+        assert!(t.get("devel", "nonexistent").is_none());
+        assert!(t.get("nonexistent", "gcc").is_none());
+    }
+
+    #[test]
+    fn category_with_no_ports_returns_empty() {
+        let t = PortsTree::default();
+        assert!(t.category("nonexistent").is_empty());
+    }
+
+    #[test]
+    fn empty_tree_operations() {
+        let t = PortsTree::default();
+        assert!(t.ports.is_empty());
+        assert!(t.categories().is_empty());
+        assert!(t.search("anything").is_empty());
+        assert!(t.duplicates().is_empty());
+        assert!(t.history("devel", "gcc").is_empty());
+    }
+
+    #[test]
+    fn search_empty_query_matches_all() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "gcc")).unwrap();
+        t.add(port("net", "curl")).unwrap();
+        let results = t.search("");
+        assert_eq!(results.len(), 2);
+    }
+
+    #[test]
+    fn search_case_insensitive() {
+        let mut t = PortsTree::default();
+        let mut p = port("devel", "GCC");
+        p.description = "GNU Compiler Collection".into();
+        t.add(p).unwrap();
+        // Search should be case-insensitive
+        assert_eq!(t.search("gcc").len(), 1);
+        assert_eq!(t.search("GCC").len(), 1);
+        assert_eq!(t.search("gnu").len(), 1);
+    }
+
+    #[test]
+    fn multiple_moves_same_port() {
+        let mut t = PortsTree::default();
+        t.add(port("devel", "foo")).unwrap();
+        t.record_move(
+            "devel",
+            "foo",
+            Move {
+                from: "old/foo".into(),
+                to: "devel/foo".into(),
+                unix: 1,
+                note: "first move".into(),
+            },
+        ).unwrap();
+        t.record_move(
+            "devel",
+            "foo",
+            Move {
+                from: "devel/foo".into(),
+                to: "devel/foo2".into(),
+                unix: 2,
+                note: "second move".into(),
+            },
+        ).unwrap();
+        let history = t.history("devel", "foo");
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].unix, 1);
+        assert_eq!(history[1].unix, 2);
+    }
+
+    #[test]
+    fn port_metadata_fields() {
+        let mut t = PortsTree::default();
+        let p = Port {
+            name: "test-port".into(),
+            category: "devel".into(),
+            version: "1.2.3".into(),
+            description: "A test port".into(),
+            comment: "Long description".into(),
+            depends: vec!["dep1".into(), "dep2".into()],
+            license: "MIT".into(),
+            homepage: "https://example.com".into(),
+            maintainer: "testuser".into(),
+        };
+        t.add(p).unwrap();
+        let retrieved = t.get("devel", "test-port").unwrap();
+        assert_eq!(retrieved.version, "1.2.3");
+        assert_eq!(retrieved.description, "A test port");
+        assert_eq!(retrieved.depends.len(), 2);
+        assert_eq!(retrieved.license, "MIT");
+        assert_eq!(retrieved.homepage, "https://example.com");
+        assert_eq!(retrieved.maintainer, "testuser");
+    }
+
+    #[test]
+    fn duplicates_same_category_not_flagged() {
+        let mut t = PortsTree::default();
+        // Two ports with same name in same category should fail on add
+        t.add(port("devel", "foo")).unwrap();
+        // Can't add duplicate in same category
+        assert!(t.add(port("devel", "foo")).is_err());
+        // But same name in different category creates duplicate entry
+        t.add(port("net", "foo")).unwrap();
+        let d = t.duplicates();
+        assert!(d.contains_key("foo"));
+    }
+
+    #[test]
+    fn load_corrupt_json_fails() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("corrupt.json");
+        std::fs::write(&path, "{ invalid json").unwrap();
+        assert!(matches!(PortsTree::load(&path), Err(PortsError::Json(_))));
+    }
+
+    #[test]
+    fn load_missing_file_returns_empty() {
+        let path = PathBuf::from("/nonexistent/path/tree.json");
+        let t = PortsTree::load(&path).unwrap();
+        assert!(t.ports.is_empty());
+        assert!(t.moves.is_empty());
+    }
 }
