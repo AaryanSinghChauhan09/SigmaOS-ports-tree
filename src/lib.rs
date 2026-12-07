@@ -211,9 +211,14 @@ impl PortsTree {
             .ok()
             .map(PathBuf::from)
             .or_else(|| {
-                std::env::var("HOME")
+                std::env::var("XDG_DATA_HOME")
                     .ok()
-                    .map(|h| PathBuf::from(h).join(".local/share/sigmaos/ports-tree.json"))
+                    .map(|d| PathBuf::from(d).join("sigmaos/ports-tree.json"))
+                    .or_else(|| {
+                        std::env::var("HOME")
+                            .ok()
+                            .map(|h| PathBuf::from(h).join(".local/share/sigmaos/ports-tree.json"))
+                    })
             })
     }
 }
@@ -410,7 +415,8 @@ mod tests {
                 unix: 1,
                 note: "first move".into(),
             },
-        ).unwrap();
+        )
+        .unwrap();
         t.record_move(
             "devel",
             "foo",
@@ -420,7 +426,8 @@ mod tests {
                 unix: 2,
                 note: "second move".into(),
             },
-        ).unwrap();
+        )
+        .unwrap();
         let history = t.history("devel", "foo");
         assert_eq!(history.len(), 2);
         assert_eq!(history[0].unix, 1);
