@@ -9,7 +9,7 @@ version = "0.1.0"
 format = "source"
 id = "sigmaos-ports-tree"
 license = "GPL-3.0-or-later"
-description = ""
+description = "BSD-ports-style tree index of ported package metadata."
 
 [component.metadata]
 category = "sigmaos"
