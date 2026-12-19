@@ -1,6 +1,6 @@
 ---
 name: sigmaos-ports-tree-maintenance
-description: Maintain SigmaOS-ports-tree (sigmaos): BSD-ports-style tree index of ported package metadata.
+description: "Maintain SigmaOS-ports-tree (sigmaos): BSD-ports-style tree index of ported package metadata."
 ---
 
 # SigmaOS-ports-tree Maintenance & Parity Skill
