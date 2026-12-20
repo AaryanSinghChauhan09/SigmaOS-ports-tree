@@ -1,6 +1,6 @@
 # SigmaOS-ports-tree
 
-SigmaOS -ports-tree component.
+BSD-ports-style tree index of ported package metadata.
 
 ## Overview
 
