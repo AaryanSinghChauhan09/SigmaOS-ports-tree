@@ -4,7 +4,7 @@ BSD-ports-style tree index of ported package metadata.
 
 ## Overview
 
-`SigmaOS-ports-tree` is a SigmaOS component repository. It follows the fleet-wide
+`SigmaOS-ports-tree` — BSD-ports-style tree index of ported package metadata. It follows the fleet-wide
 engineering principles: single responsibility, fail-fast errors, secure
 defaults, AAA-tested code, and SigmaOS identity only.
 
