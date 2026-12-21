@@ -8,10 +8,10 @@ state. Regenerate rather than hand-editing; per-repo truth lives in
 
 - **Component:** SigmaOS-ports-tree
 - **Description:** BSD-ports-style tree index of ported package metadata.
-- **Implementation:** Rust crate — 2 source file(s), ~620 LOC
+- **Implementation:** Rust — 2 source file(s), ~620 LOC + 1 shell script(s), ~79 LOC
 - **Language:** rust · **Maturity:** Stable
 - **Tests:** no `tests/` dir · **CI workflows:** 2
-- **Last commit:** docs(readme): regenerate from component state + real CLI usage (2026-12-21)
+- **Last commit:** docs(skill): fill maintenance status fields from STATUS.md (2026-12-21)
 - **Working tree:** clean
 
 ## Connection status
