@@ -3,7 +3,7 @@ name = "sigmaos-ports-tree"
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-description = "SigmaOS ports tree metadata: categories, MOVES/pkg-descr equivalents"
+description = "BSD-ports-style tree index of ported package metadata."
 
 [dependencies]
 serde = { version = "1.0", features = ["derive"] }
