@@ -3,7 +3,7 @@
 # ---
 
 [component]
-name = "ports-tree"
+name = "SigmaOS-ports-tree"
 kind = "ports"
 version = "0.1.0"
 format = "source"
