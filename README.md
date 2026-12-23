@@ -4,7 +4,7 @@
 - **Kind:** ports
 - **Language:** Rust · **Maturity:** Stable
 - **Implementation:** Rust crate — 2 source file(s), ~620 non-empty LOC
-- **Tests:** none detected
+- **Tests:** inline/unit tests detected
 - **Provides:** `ports-tree`
 
 ## Next milestone
